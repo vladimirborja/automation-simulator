@@ -1,0 +1,13 @@
+{
+  "name": "gmail-drive-automation",
+  "version": "2.0.0",
+  "description": "Gmail-to-Drive automation with Vue frontend and Node/Express backend using Google APIs",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "googleapis": "^144.0.0"
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+credentials.json
+token.json
+app-state.json
+output/
+.env
+.DS_Store

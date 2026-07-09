@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gmail to Drive Automation</title>
+  <meta name="description" content="Gmail to Google Drive automation dashboard." />
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+
+<body>
+  <div id="app">
+    <h1 style="padding-bottom: 20px;">Automation - Simulator</h1>
+
+    <!-- 1. Google account -->
+    <div class="panel">
+      <h2>1. Google account</h2>
+      <div class="row" v-if="!auth.authenticated">
+        <button id="btn-connect" @click="connectGoogle">Connect Google Account</button>
+        <span class="auth-note">Sign in once to authorize Gmail, Drive, and Sheets access.</span>
+      </div>
+      <div v-else>
+        <p class="auth-note">Signed in as <strong>{{ auth.email }}</strong></p>
+        <div class="row" style="margin-top:12px">
+          <button id="btn-disconnect" class="secondary" @click="logout">Disconnect</button>
+        </div>
+      </div>
+      <div class="success-box" v-if="connectedBanner">Google account connected successfully.</div>
+      <div class="error-box" v-if="errorMessage">{{ errorMessage }}</div>
+    </div>
+
+    <!-- 2. Run Sync -->
+    <div class="panel" v-if="auth.authenticated">
+      <h2>2. Run Sync</h2>
+      <div class="row">
+        <button id="btn-run-sync" :disabled="loading" @click="runSync">
+          {{ loading ? "Syncing…" : "Run Sync" }}
+        </button>
+        <button id="btn-stop-sync" class="danger" :disabled="!loading" @click="stopSync">
+          Stop Syncing
+        </button>
+        <span class="auth-note">Reads inbox emails, skips those labeled Processed-Automation</span>
+      </div>
+      <div class="error-box" v-if="syncError">{{ syncError }}</div>
+    </div>
+
+    <!-- 3. Summary -->
+    <div class="panel" v-if="result">
+      <h2>3. Summary</h2>
+      <div class="stat-grid">
+        <div class="stat">
+          <div class="num">{{ result.summary.total }}</div>
+          <div class="label">Scanned</div>
+        </div>
+        <div class="stat">
+          <div class="num">{{ result.summary.processed }}</div>
+          <div class="label">Processed</div>
+        </div>
+        <div class="stat">
+          <div class="num">{{ result.summary.skipped }}</div>
+          <div class="label">Skipped</div>
+        </div>
+        <div class="stat">
+          <div class="num">{{ result.summary.attachments }}</div>
+          <div class="label">Attachments</div>
+        </div>
+        <div class="stat" :class="{ 'stat-error': result.summary.errors > 0 }">
+          <div class="num">{{ result.summary.errors || 0 }}</div>
+          <div class="label">Errors</div>
+        </div>
+      </div>
+
+      <div class="links">
+        <a v-if="result.links.driveRootFolderUrl" :href="result.links.driveRootFolderUrl" target="_blank">Open Drive
+          folder</a>
+        <a v-if="result.links.spreadsheetUrl" :href="result.links.spreadsheetUrl" target="_blank">Open Google Sheet
+          log</a>
+        <button id="btn-download-summary" class="secondary" @click="downloadSummary">Download summary (.txt)</button>
+      </div>
+    </div>
+
+    <!-- 4. Log entries (pulled from Sheet) -->
+    <div class="panel" v-if="auth.authenticated">
+      <h2>4. Log entries</h2>
+      <div class="row" style="margin-bottom:14px; gap:10px;">
+        <button id="btn-refresh-logs" class="secondary small" :disabled="logsLoading" @click="fetchLogs">
+          {{ logsLoading ? "Loading…" : "↺ Refresh" }}
+        </button>
+        <span class="auth-note" v-if="logRows.length">{{ logRows.length }} row(s) from Google Sheet</span>
+      </div>
+      <div class="error-box" v-if="logsError">{{ logsError }}</div>
+      <div class="table-scroll" v-if="logRows.length">
+        <table id="logs-table">
+          <thead>
+            <tr>
+              <th>Sender Name</th>
+              <th>Sender Email</th>
+              <th>Subject</th>
+              <th>Date</th>
+              <th>Email Copy File Name</th>
+              <th>Attachment File Names</th>
+              <th>Folder Path</th>
+              <th>#</th>
+              <th>Date Processed</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, idx) in logRows" :key="idx"
+              :class="{ 'row-error': row.status && row.status.startsWith('Error') }">
+              <td>{{ row.senderName }}</td>
+              <td>{{ row.senderEmail }}</td>
+              <td :title="row.subject">{{ row.subject }}</td>
+              <td>{{ row.date }}</td>
+              <td :title="row.emailCopyFileName">{{ row.emailCopyFileName || "—" }}</td>
+              <td :title="row.attachmentFileNames">{{ row.attachmentFileNames || "—" }}</td>
+              <td :title="row.folderPath">
+                <a v-if="row.folderPath && row.folderPath.startsWith('http')" :href="row.folderPath"
+                  target="_blank">Open</a>
+                <span v-else>{{ row.folderPath || "—" }}</span>
+              </td>
+              <td>{{ row.numberOfAttachments }}</td>
+              <td>{{ row.dateProcessed }}</td>
+              <td>
+                <span :class="row.status === 'Success' ? 'status-ok' : 'status-err'">{{ row.status }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="empty-note" v-else-if="!logsLoading">No log entries yet. Run a sync to populate the Sheet.</p>
+    </div>
+
+  </div>
+
+  <script>
+    const { createApp } = Vue;
+
+    // Safe JSON helper — avoids crashing on HTML error pages
+    async function safeJson(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`Unexpected server response (HTTP ${res.status}). Is the server running with the latest code?`);
+      }
+    }
+
+    createApp({
+      data() {
+        return {
+          auth: { authenticated: false, email: null },
+          loading: false,
+          errorMessage: "",
+          syncError: "",
+          result: null,
+          connectedBanner: false,
+          logRows: [],
+          logsLoading: false,
+          logsError: "",
+        };
+      },
+      async mounted() {
+        if (new URLSearchParams(window.location.search).get("connected") === "1") {
+          this.connectedBanner = true;
+          window.history.replaceState({}, "", "/");
+          setTimeout(() => { this.connectedBanner = false; }, 5000);
+        }
+        await this.fetchAuthStatus();
+        if (this.auth.authenticated) {
+          await this.fetchLogs();
+        }
+      },
+      methods: {
+        async fetchAuthStatus() {
+          try {
+            const res = await fetch("/api/auth/status");
+            this.auth = await safeJson(res);
+          } catch (err) {
+            this.errorMessage = err.message;
+          }
+        },
+        connectGoogle() {
+          window.location.href = "/api/auth/login";
+        },
+        async logout() {
+          await fetch("/api/auth/logout", { method: "POST" });
+          this.auth = { authenticated: false };
+          this.result = null;
+          this.logRows = [];
+        },
+        async runSync() {
+          this.loading = true;
+          this.syncError = "";
+          this.result = null;
+          try {
+            const res = await fetch("/api/run-sync", { method: "POST" });
+            const data = await safeJson(res);
+            if (!res.ok) throw new Error(data.error || "Sync failed.");
+            this.result = data;
+            await this.fetchAuthStatus();
+            await this.fetchLogs();
+          } catch (err) {
+            this.syncError = err.message;
+          } finally {
+            this.loading = false;
+          }
+        },
+        async stopSync() {
+          try {
+            await fetch("/api/stop-sync", { method: "POST" });
+          } catch (err) {
+            console.error("Failed to stop sync:", err.message);
+          }
+        },
+        async fetchLogs() {
+          this.logsLoading = true;
+          this.logsError = "";
+          try {
+            const res = await fetch("/api/logs?limit=100");
+            const data = await safeJson(res);
+            if (!res.ok) throw new Error(data.error || "Failed to load logs.");
+            this.logRows = (data.rows || []).reverse();
+          } catch (err) {
+            this.logsError = err.message;
+          } finally {
+            this.logsLoading = false;
+          }
+        },
+        downloadSummary() {
+          window.location.href = "/api/download/summary";
+        },
+      },
+    }).mount("#app");
+  </script>
+</body>
+
+</html>
