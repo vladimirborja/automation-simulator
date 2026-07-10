@@ -16,7 +16,9 @@ function loadCredentials() {
 }
 
 function createOAuthClient() {
-  const { client_id, client_secret } = loadCredentials();
+  const credentials = loadCredentials();
+  const keys = credentials.installed || credentials.web || credentials;
+  const { client_id, client_secret } = keys;
   return new google.auth.OAuth2(client_id, client_secret, REDIRECT_URI);
 }
 

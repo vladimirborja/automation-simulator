@@ -14,27 +14,108 @@ function decodeBase64Url(data) {
   return Buffer.from(normalized, "base64").toString("utf8");
 }
 
+/**
+ * Convert HTML to readable plain text by stripping tags,
+ * decoding entities, and normalizing whitespace.
+ */
+function htmlToPlainText(html) {
+  if (!html) return "";
+
+  let text = html;
+
+  // Remove <style> and <script> blocks entirely
+  text = text.replace(/<style[\s\S]*?<\/style>/gi, "");
+  text = text.replace(/<script[\s\S]*?<\/script>/gi, "");
+
+  // Remove HTML comments
+  text = text.replace(/<!--[\s\S]*?-->/g, "");
+
+  // Insert newlines for block-level elements
+  text = text.replace(/<\s*br\s*\/?>/gi, "\n");
+  text = text.replace(/<\s*\/?\s*(p|div|tr|li|h[1-6]|blockquote|hr|table|thead|tbody|tfoot)[\s>]/gi, "\n");
+
+  // Strip all remaining HTML tags
+  text = text.replace(/<[^>]+>/g, "");
+
+  // Decode common HTML entities
+  const entities = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": '"',
+    "&#39;": "'",
+    "&apos;": "'",
+    "&nbsp;": " ",
+    "&ndash;": "–",
+    "&mdash;": "—",
+    "&lsquo;": "'",
+    "&rsquo;": "'",
+    "&ldquo;": "\u201C",
+    "&rdquo;": "\u201D",
+    "&bull;": "•",
+    "&hellip;": "…",
+    "&copy;": "©",
+    "&reg;": "®",
+    "&trade;": "™",
+    "&peso;": "₱",
+  };
+  for (const [entity, char] of Object.entries(entities)) {
+    text = text.split(entity).join(char);
+  }
+  // Decode numeric entities (&#123; and &#x1A;)
+  text = text.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+    String.fromCharCode(parseInt(hex, 16))
+  );
+  text = text.replace(/&#(\d+);/g, (_, dec) =>
+    String.fromCharCode(Number(dec))
+  );
+
+  // Collapse runs of whitespace on each line, then collapse excess blank lines
+  text = text
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n");
+  text = text.replace(/\n{3,}/g, "\n\n");
+
+  return text.trim();
+}
+
 function extractBody(payload) {
   if (!payload) return "";
 
+  // If the top-level payload itself has inline data, check its mime type
   if (payload.body?.data) {
-    return decodeBase64Url(payload.body.data);
+    const decoded = decodeBase64Url(payload.body.data);
+    if (payload.mimeType === "text/html") {
+      return htmlToPlainText(decoded);
+    }
+    return decoded;
   }
 
   if (payload.parts) {
+    // 1. Prefer text/plain parts
     for (const part of payload.parts) {
       if (part.mimeType === "text/plain" && part.body?.data) {
         return decodeBase64Url(part.body.data);
       }
     }
+    // 2. Recurse into nested multipart structures looking for text/plain
+    for (const part of payload.parts) {
+      if (part.mimeType && part.mimeType.startsWith("multipart/")) {
+        const nested = extractBody(part);
+        if (nested) return nested;
+      }
+    }
+    // 3. Fall back to text/html, converting to plain text
+    for (const part of payload.parts) {
+      if (part.mimeType === "text/html" && part.body?.data) {
+        return htmlToPlainText(decodeBase64Url(part.body.data));
+      }
+    }
+    // 4. Recurse into any remaining parts
     for (const part of payload.parts) {
       const nested = extractBody(part);
       if (nested) return nested;
-    }
-    for (const part of payload.parts) {
-      if (part.mimeType === "text/html" && part.body?.data) {
-        return decodeBase64Url(part.body.data);
-      }
     }
   }
 
