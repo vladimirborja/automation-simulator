@@ -2,10 +2,10 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const { getAuthUrl, saveTokenFromCode, getAuthorizedClient, isAuthenticated, clearAuth, getProfileEmail } = require("./auth");
-const { processGmail, requestStop } = require("./processor");
+const { processGmail, requestStop, clearAllLogsAndLabels } = require("./processor");
 const { loadState, clearState } = require("./state");
 const { OUTPUT_ROOT } = require("./config");
-const { createSheetsClient, getLogRows } = require("./sheets");
+const { createSheetsClient, getLogRows, clearLogRows } = require("./sheets");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -120,6 +120,21 @@ app.get("/api/logs", async (req, res) => {
     res.json({ rows });
   } catch (err) {
     console.error("[Server] /api/logs error:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/clear-logs", async (req, res) => {
+  if (!isAuthenticated()) {
+    return res.status(401).json({ error: "Not authenticated." });
+  }
+  try {
+    console.log("[Server] /api/clear-logs triggered (resetting logs and Gmail labels)");
+    const auth = getAuthorizedClient();
+    await clearAllLogsAndLabels(auth);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("[Server] /api/clear-logs error:", err.message);
     res.status(500).json({ error: err.message });
   }
 });

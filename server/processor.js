@@ -11,6 +11,7 @@ const {
   markMessageProcessed,
   isMessageProcessed,
   parseMessage,
+  removeProcessedLabelFromAllMessages,
 } = require("./gmail");
 const {
   createDriveClient,
@@ -23,6 +24,8 @@ const {
   createSheetsClient,
   ensureSpreadsheet,
   appendLogRows,
+  getLogRows,
+  clearLogRows,
 } = require("./sheets");
 
 function parseSender(fromField) {
@@ -102,7 +105,7 @@ async function processGmail(auth) {
   console.log("[Processor] Initializing Gmail label, Drive root, and Spreadsheet...");
   const processedLabelId = await getOrCreateProcessedLabel(gmail);
   const driveRoot = await ensureDriveRoot(drive);
-  const spreadsheet = await ensureSpreadsheet(sheets);
+  const spreadsheet = await ensureSpreadsheet(sheets, drive);
   console.log(`[Processor] Drive root: ${driveRoot.id} | Sheet: ${spreadsheet.spreadsheetId}`);
 
   const messageRefs = await listInboxMessages(gmail);
@@ -111,6 +114,13 @@ async function processGmail(auth) {
   let skippedCount = 0;
   let attachmentsTotal = 0;
   const errors = [];
+
+  let existingRows = [];
+  try {
+    existingRows = await getLogRows(sheets, spreadsheet.spreadsheetId, 1000);
+  } catch (err) {
+    console.warn("[Processor] Failed to fetch existing log rows:", err.message);
+  }
 
   console.log(`[Processor] Processing ${messageRefs.length} message(s)...`);
   for (const ref of messageRefs) {
@@ -127,14 +137,35 @@ async function processGmail(auth) {
       continue;
     }
 
-    if (isMessageProcessed(message, processedLabelId)) {
+    const email = parseMessage(message);
+    const { name: senderName, email: senderEmail } = parseSender(email.from);
+    const nowIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const emailCopyName = `${email.id}_email_copy.txt`;
+
+    const isProcessed = isMessageProcessed(message, processedLabelId);
+    // Match by emailCopyFileName which embeds the unique Gmail message ID
+    const isLogged = existingRows.some((row) => row.emailCopyFileName === emailCopyName);
+
+    if (isProcessed) {
       console.log(`[Processor] Skipping already-processed message: ${ref.id}`);
       skippedCount++;
+      if (!isLogged) {
+        logRows.push({
+          senderName,
+          senderEmail,
+          subject: email.subject || "",
+          date: email.date || email.internalDate || "",
+          emailCopyFileName: emailCopyName,
+          attachmentFileNames: "",
+          folderPath: "",
+          numberOfAttachments: 0,
+          dateProcessed: nowIso,
+          status: "Skipped",
+        });
+      }
       continue;
     }
 
-    const email = parseMessage(message);
-    const { name: senderName, email: senderEmail } = parseSender(email.from);
     const folderName = safeFolderName(senderName);
     console.log(`[Processor] Processing email from "${senderName}" <${senderEmail}> | Subject: "${email.subject || "(no subject)"}"`);
 
@@ -145,7 +176,6 @@ async function processGmail(auth) {
         folderName
       );
 
-      const emailCopyName = `${email.id}_email_copy.txt`;
       await uploadTextFile(
         drive,
         senderFolder.id,
@@ -172,7 +202,6 @@ async function processGmail(auth) {
       }
 
       attachmentsTotal += savedAttachmentNames.length;
-      const nowIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
       const folderPath = senderFolder.webViewLink || `${driveRoot.name}/${folderName}`;
 
       logRows.push({
@@ -193,7 +222,6 @@ async function processGmail(auth) {
       console.log(`[Processor] ✔ Done: "${email.subject || "(no subject)"}" — ${savedAttachmentNames.length} attachment(s)`);
     } catch (err) {
       console.error(`[Processor] ✘ Error on message ${email.id}:`, err.message);
-      const nowIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
       errors.push({
         messageId: email.id,
         subject: email.subject,
@@ -243,9 +271,26 @@ async function processGmail(auth) {
   };
 }
 
+async function clearAllLogsAndLabels(auth) {
+  console.log("[Processor] Resetting sync: clearing Sheet logs and removing Gmail labels...");
+  const gmail = createGmailClient(auth);
+  const sheets = createSheetsClient(auth);
+  const state = loadState();
+
+  // 1. Clear Sheet log rows
+  if (state.spreadsheetId) {
+    await clearLogRows(sheets, state.spreadsheetId);
+  }
+
+  // 2. Remove Gmail label from all labeled messages
+  const processedLabelId = await getOrCreateProcessedLabel(gmail);
+  await removeProcessedLabelFromAllMessages(gmail, processedLabelId);
+}
+
 module.exports = {
   parseSender,
   safeFolderName,
   processGmail,
   requestStop,
+  clearAllLogsAndLabels,
 };

@@ -27,6 +27,22 @@ async function findFolderByName(drive, name, parentId) {
   return res.data.files?.[0] || null;
 }
 
+async function findFileByName(drive, name, parentId) {
+  const parentClause = parentId ? `'${parentId}' in parents and ` : "";
+  const q =
+    `${parentClause}name='${escapeQueryString(name)}' ` +
+    "and mimeType!='application/vnd.google-apps.folder' and trashed=false";
+
+  console.log(`[Drive] Searching for file: "${name}"`);
+  const res = await drive.files.list({
+    q,
+    fields: "files(id, name)",
+    spaces: "drive",
+  });
+
+  return res.data.files?.[0] || null;
+}
+
 async function createFolder(drive, name, parentId) {
   const requestBody = {
     name,
@@ -61,8 +77,22 @@ async function ensureDriveRoot(drive) {
       console.log(`[Drive] Root folder OK: "${res.data.name}"`);
       return res.data;
     } catch {
-      console.warn("[Drive] Root folder missing — recreating.");
+      console.warn("[Drive] Root folder missing from state — checking Drive by name.");
     }
+  }
+
+  try {
+    const existingRoot = await findFolderByName(drive, DRIVE_ROOT_NAME);
+    if (existingRoot) {
+      console.log(`[Drive] Reusing existing root folder: ${existingRoot.id}`);
+      updateState({
+        driveRootFolderId: existingRoot.id,
+        driveRootFolderUrl: existingRoot.webViewLink,
+      });
+      return existingRoot;
+    }
+  } catch (err) {
+    console.warn(`[Drive] Failed to search for existing root folder:`, err.message);
   }
 
   const folder = await createFolder(drive, DRIVE_ROOT_NAME);
@@ -117,4 +147,6 @@ module.exports = {
   getOrCreateSenderFolder,
   uploadTextFile,
   uploadBinaryFile,
+  findFolderByName,
+  findFileByName,
 };

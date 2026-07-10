@@ -251,6 +251,7 @@ tbody tr:hover {
 }
 
 .status-ok  { color: #3ecf8e; }
+.status-skipped { color: var(--muted); }
 .status-err { color: var(--error); white-space: normal; word-break: break-word; }
 
 .links {

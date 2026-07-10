@@ -88,6 +88,9 @@
         <button id="btn-refresh-logs" class="secondary small" :disabled="logsLoading" @click="fetchLogs">
           {{ logsLoading ? "Loading…" : "↺ Refresh" }}
         </button>
+        <button id="btn-clear-resync" class="secondary small" :disabled="loading" @click="clearAndResync">
+          Clear & Re-sync
+        </button>
         <span class="auth-note" v-if="logRows.length">{{ logRows.length }} row(s) from Google Sheet</span>
       </div>
       <div class="error-box" v-if="logsError">{{ logsError }}</div>
@@ -124,7 +127,7 @@
               <td>{{ row.numberOfAttachments }}</td>
               <td>{{ row.dateProcessed }}</td>
               <td>
-                <span :class="row.status === 'Success' ? 'status-ok' : 'status-err'">{{ row.status }}</span>
+                <span :class="row.status === 'Success' ? 'status-ok' : (row.status === 'Skipped' ? 'status-skipped' : 'status-err')">{{ row.status }}</span>
               </td>
             </tr>
           </tbody>
@@ -231,6 +234,25 @@
         },
         downloadSummary() {
           window.location.href = "/api/download/summary";
+        },
+        async clearAndResync() {
+          this.loading = true;
+          this.syncError = "";
+          this.result = null;
+          this.logRows = [];
+          try {
+            await fetch("/api/clear-logs", { method: "POST" });
+            const res = await fetch("/api/run-sync", { method: "POST" });
+            const data = await safeJson(res);
+            if (!res.ok) throw new Error(data.error || "Sync failed.");
+            this.result = data;
+            await this.fetchAuthStatus();
+            await this.fetchLogs();
+          } catch (err) {
+            this.syncError = err.message;
+          } finally {
+            this.loading = false;
+          }
         },
       },
     }).mount("#app");

@@ -247,6 +247,46 @@ function createGmailClient(auth) {
   return google.gmail({ version: "v1", auth });
 }
 
+async function removeProcessedLabelFromAllMessages(gmail, processedLabelId) {
+  console.log(`[Gmail] Finding all messages with label ID: ${processedLabelId}...`);
+  let messages = [];
+  let pageToken;
+  do {
+    const res = await gmail.users.messages.list({
+      userId: "me",
+      labelIds: [processedLabelId],
+      maxResults: 100,
+      pageToken,
+    });
+    if (res.data.messages) {
+      messages = messages.concat(res.data.messages);
+    }
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
+
+  if (messages.length === 0) {
+    console.log("[Gmail] No messages found with the processed label.");
+    return;
+  }
+
+  const ids = messages.map((m) => m.id);
+  console.log(`[Gmail] Removing processed label from ${ids.length} message(s)...`);
+  
+  // Gmail batchModify has a limit of 1000 messages per request
+  const batchSize = 1000;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const batchIds = ids.slice(i, i + batchSize);
+    await gmail.users.messages.batchModify({
+      userId: "me",
+      requestBody: {
+        ids: batchIds,
+        removeLabelIds: [processedLabelId],
+      },
+    });
+  }
+  console.log("[Gmail] Processed label removed successfully from all messages.");
+}
+
 module.exports = {
   createGmailClient,
   getOrCreateProcessedLabel,
@@ -256,4 +296,5 @@ module.exports = {
   markMessageProcessed,
   isMessageProcessed,
   parseMessage,
+  removeProcessedLabelFromAllMessages,
 };

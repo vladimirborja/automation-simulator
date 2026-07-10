@@ -6,7 +6,7 @@ function createSheetsClient(auth) {
   return google.sheets({ version: "v4", auth });
 }
 
-async function ensureSpreadsheet(sheets) {
+async function ensureSpreadsheet(sheets, drive) {
   const state = loadState();
   if (state.spreadsheetId) {
     try {
@@ -21,7 +21,33 @@ async function ensureSpreadsheet(sheets) {
         spreadsheetUrl: meta.data.spreadsheetUrl,
       };
     } catch {
-      console.warn("[Sheets] Spreadsheet missing — recreating.");
+      console.warn("[Sheets] Spreadsheet missing from state — checking Drive by name.");
+    }
+  }
+
+  if (drive) {
+    try {
+      const q = `name='${SHEET_TITLE.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`;
+      console.log(`[Sheets] Searching Drive for existing spreadsheet: "${SHEET_TITLE}"`);
+      const res = await drive.files.list({
+        q,
+        fields: "files(id, name, webViewLink)",
+        spaces: "drive",
+      });
+      const existing = res.data.files?.[0];
+      if (existing) {
+        console.log(`[Sheets] Reusing existing spreadsheet: ${existing.id}`);
+        updateState({
+          spreadsheetId: existing.id,
+          spreadsheetUrl: existing.webViewLink,
+        });
+        return {
+          spreadsheetId: existing.id,
+          spreadsheetUrl: existing.webViewLink,
+        };
+      }
+    } catch (err) {
+      console.warn(`[Sheets] Failed to search for existing spreadsheet:`, err.message);
     }
   }
 
@@ -108,9 +134,19 @@ async function getLogRows(sheets, spreadsheetId, limit = 100) {
   return result;
 }
 
+async function clearLogRows(sheets, spreadsheetId) {
+  console.log("[Sheets] Clearing all log rows (keeping header)...");
+  await sheets.spreadsheets.values.clear({
+    spreadsheetId,
+    range: "Log!A2:J",
+  });
+  console.log("[Sheets] Log rows cleared.");
+}
+
 module.exports = {
   createSheetsClient,
   ensureSpreadsheet,
   appendLogRows,
   getLogRows,
+  clearLogRows,
 };
